@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>RideHailing Logistics - Realtime System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"/>
+    <style>
+        html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
+        #map { position: absolute; inset: 0; width: 100%; height: 100%; }
+        .leaflet-container { font-family: inherit; }
+        .driver-marker {
+            background: #10b981; color: #fff; border-radius: 9999px;
+            display: flex; align-items: center; justify-content: center;
+            width: 28px; height: 28px; border: 2px solid #fff;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.35); font-size: 13px;
+        }
+        .driver-marker.busy { background: #ef4444; }
+        .pulse-dot {
+            width: 16px; height: 16px; background: #2563eb; border-radius: 50%;
+            border: 3px solid #fff; box-shadow: 0 0 0 rgba(37,99,235,.7);
+            animation: pulse 1.6s infinite;
+        }
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(37,99,235,.7); }
+            70% { box-shadow: 0 0 0 14px rgba(37,99,235,0); }
+            100% { box-shadow: 0 0 0 0 rgba(37,99,235,0); }
+        }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+        .map-pick-active { cursor: crosshair !important; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans overflow-hidden">
+
+<!-- ================= AUTH SCREEN ================= -->
+<div id="auth-screen" class="fixed inset-0 z-[2000] flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 p-4 overflow-y-auto">
+    <div class="w-full max-w-4xl grid md:grid-cols-2 rounded-3xl overflow-hidden shadow-2xl border border-slate-700/60 bg-slate-900/85 backdrop-blur">
+        <!-- Left info -->
+        <div class="hidden md:flex flex-col justify-between p-10 bg-gradient-to-br from-emerald-600/20 via-slate-900 to-slate-950 border-r border-slate-800">
+            <div>
+                <div class="flex items-center gap-3 mb-6">
+                    <div class="w-12 h-12 rounded-2xl bg-emerald-500 flex items-center justify-center text-white text-2xl shadow-lg">
+                        <i class="fa-solid fa-taxi"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-2xl font-bold text-white">RideHailing</h1>
+                        <p class="text-xs text-emerald-400 font-medium">REALTIME LOGISTICS SYSTEM</p>
+                    </div>
+                </div>
+                <h2 class="text-3xl font-bold leading-snug text-white mb-4">Đặt xe & Giao hàng<br/>theo thời gian thực</h2>
+                <p class="text-slate-400 text-sm leading-relaxed">Xác thực Gmail OTP, ví điện tử ảo, thanh toán Online/Cash/Wallet, Redis GEO tìm tài xế & theo dõi GPS qua WebSocket.</p>
+            </div>
+            <div class="space-y-2.5 text-xs text-slate-400 bg-slate-950/60 p-4 rounded-2xl border border-slate-800">
+                <p class="font-semibold text-slate-200 uppercase">Tài khoản test nhanh</p>
+                <p>📧 <span class="text-emerald-400 font-mono">dn7412941@gmail.com</span> / <span class="font-mono text-slate-200">dat@123123</span></p>
+                <p>📧 <span class="text-emerald-400 font-mono">an@example.com</span> / <span class="font-mono text-slate-200">123456</span></p>
+                <div class="flex gap-2 pt-1.5">
+                    <button type="button" onclick="quickFillLogin('dn7412941@gmail.com','dat@123123')" class="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 py-1.5 rounded-lg">Điền Gmail test</button>
+                    <button type="button" onclick="quickFillLogin('an@example.com','123456')" class="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 py-1.5 rounded-lg">Điền An (mẫu)</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right form -->
+        <div class="p-8 md:p-10 flex flex-col justify-center">
+            <div class="flex bg-slate-800/80 p-1 rounded-xl mb-6">
+                <button id="tab-login-btn" onclick="switchAuthTab('login')" class="flex-1 py-2 rounded-lg text-sm font-semibold bg-emerald-500 text-white">Đăng nhập</button>
+                <button id="tab-register-btn" onclick="switchAuthTab('register')" class="flex-1 py-2 rounded-lg text-sm font-semibold text-slate-400">Đăng ký mới</button>
+            </div>
+
+            <!-- LOGIN FORM -->
+            <form id="login-form" onsubmit="handleLogin(event)" class="space-y-4">
+                <div>
+                    <label class="block text-xs text-slate-400 mb-1.5">Gmail hoặc Username</label>
+                    <input id="loginEmail" required placeholder="VD: dn7412941@gmail.com hoặc an" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white"/>
+                </div>
+                <div>
+                    <label class="block text-xs text-slate-400 mb-1.5">Mật khẩu</label>
+                    <input id="loginPassword" type="password" required placeholder="••••••" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white"/>
+                </div>
+                <div id="loginError" class="hidden text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2"></div>
+                <div id="loginSuccess" class="hidden text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2"></div>
+                <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl">Đăng nhập ngay</button>
+                <button type="button" onclick="openVerifyOnly()" class="w-full text-xs text-slate-400 hover:text-emerald-400 py-1">Đã đăng ký nhưng chưa nhập mã OTP Gmail?</button>
+            </form>
+
+            <!-- REGISTER FORM -->
+            <form id="register-form" onsubmit="handleRegister(event)" class="space-y-3 hidden">
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="cursor-pointer">
+                        <input type="radio" name="regRole" value="CUSTOMER" checked class="peer sr-only"/>
+                        <div class="py-2 text-center text-sm rounded-xl border border-slate-700 peer-checked:border-emerald-500 peer-checked:text-emerald-400">Khách hàng</div>
+                    </label>
+                    <label class="cursor-pointer">
+                        <input type="radio" name="regRole" value="DRIVER" class="peer sr-only"/>
+                        <div class="py-2 text-center text-sm rounded-xl border border-slate-700 peer-checked:border-emerald-500 peer-checked:text-emerald-400">Tài xế</div>
+                    </label>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <input id="regFullName" required placeholder="Họ và tên (VD: Nguyen Van An)" class="bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm"/>
+                    <input id="regPhone" required placeholder="SĐT (10 chữ số)" class="bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm"/>
+                </div>
+                <input id="regEmail" type="email" required placeholder="Gmail (@gmail.com)" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm"/>
+                <div class="grid grid-cols-2 gap-2">
+                    <input id="regPassword" type="password" required placeholder="Mật khẩu (>= 6 ký tự)" class="bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm"/>
+                    <input id="regConfirmPassword" type="password" required placeholder="Xác nhận mật khẩu" class="bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm"/>
+                </div>
+                <div id="registerError" class="hidden text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2"></div>
+                <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl">Đăng ký & Nhận OTP Gmail</button>
+            </form>
+
+            <!-- OTP VERIFY PANEL -->
+            <div id="verify-otp-panel" class="space-y-3 hidden">
+                <div class="text-sm font-bold text-emerald-400"><i class="fa-solid fa-envelope-circle-check mr-1"></i> Xác thực Gmail bằng OTP (2 phút)</div>
+                <input id="verifyEmailInput" type="email" placeholder="Nhập Gmail đã đăng ký" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm"/>
+                <input id="verifyCodeInput" placeholder="Nhập mã OTP 6 số" maxlength="6" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono tracking-widest"/>
+                <div id="verifyError" class="hidden text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2"></div>
+                <div id="verifyInfo" class="hidden text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2"></div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="handleVerifyOtp()" class="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm">Xác thực OTP</button>
+                    <button type="button" onclick="handleResendOtp()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2.5 rounded-xl text-xs font-semibold">Lấy lại mã</button>
+                </div>
+                <button type="button" onclick="switchAuthTab('login')" class="w-full text-xs text-slate-400 hover:text-white pt-1">← Quay lại đăng nhập</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ================= MAIN APP ================= -->
+<div id="app-screen" class="hidden h-screen flex flex-col">
+    <header class="h-16 bg-slate-900 border-b border-slate-800 px-6 flex items-center justify-between shrink-0 z-20">
+        <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center text-slate-950 font-bold"><i class="fa-solid fa-taxi"></i></div>
+            <div>
+                <h1 class="font-bold text-white leading-tight">RideHailing Logistics</h1>
+                <p class="text-[11px] text-emerald-400" id="ws-status">WebSocket: idle</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-3">
+            <button onclick="openTopupModal()" class="bg-slate-800/90 hover:bg-slate-800 border border-slate-700 rounded-xl px-4 py-1.5 flex items-center gap-2">
+                <i class="fa-solid fa-wallet text-emerald-400"></i>
+                <span class="text-xs text-slate-400">Ví:</span>
+                <span id="header-wallet" class="font-bold text-emerald-400 text-sm">0 đ</span>
+                <span class="text-[10px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded">+ Nạp</span>
+            </button>
+            <div class="flex items-center gap-2 bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-1.5">
+                <div id="user-avatar" class="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-sm font-bold">U</div>
+                <div class="text-left">
+                    <div id="user-name" class="text-xs font-semibold text-white leading-tight">User</div>
+                    <div id="user-role-badge" class="text-[10px] text-emerald-400 uppercase font-bold">CUSTOMER</div>
+                </div>
+            </div>
+            <button onclick="logout()" title="Đăng xuất" class="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 px-3 py-2 rounded-xl text-sm"><i class="fa-solid fa-right-from-bracket"></i></button>
+        </div>
+    </header>
+
+    <div class="flex-1 flex overflow-hidden">
+        <aside class="w-[440px] bg-slate-900 border-r border-slate-800 flex flex-col overflow-y-auto shrink-0 p-5 space-y-4">
+
+            <!-- BOOKING / QUOTE PANEL -->
+            <div id="customer-panel" class="space-y-4">
+                <div class="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h2 class="font-bold text-white flex items-center gap-2"><i class="fa-solid fa-location-dot text-emerald-400"></i> Tạo báo giá chuyến</h2>
+                        <select id="tripTypeSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-emerald-400 font-semibold">
+                            <option value="RIDE">RIDE (Chở khách)</option>
+                            <option value="DELIVERY">DELIVERY (Giao hàng)</option>
+                        </select>
+                    </div>
+
+                    <!-- PICKUP -->
+                    <div class="space-y-1">
+                        <div class="flex items-center justify-between">
+                            <label class="text-xs text-slate-300 font-semibold">📍 Điểm đón</label>
+                            <button type="button" onclick="useMyCurrentLocation()" class="text-[11px] text-emerald-400 hover:text-emerald-300 underline">
+                                <i class="fa-solid fa-location-crosshairs mr-1"></i>Vị trí hiện tại
+                            </button>
+                        </div>
+                        <div class="flex gap-1.5">
+                            <input id="pickupAddressInput" placeholder="VD: Hồ Hoàn Kiếm, Hà Nội"
+                                   onkeydown="if(event.key==='Enter'){event.preventDefault();searchAddress('PICKUP');}"
+                                   class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs"/>
+                            <button type="button" onclick="searchAddress('PICKUP')" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-lg text-xs font-semibold">Tìm</button>
+                        </div>
+                        <div id="pickupSuggestions" class="hidden space-y-1 max-h-32 overflow-y-auto bg-slate-950/90 border border-slate-800 rounded-lg p-1.5 text-[11px]"></div>
+                        <div id="pickupSelectedInfo" class="hidden text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1"></div>
+                        <button type="button" onclick="startMapPick('PICKUP')" class="text-[11px] text-slate-400 hover:text-white">
+                            <i class="fa-solid fa-hand-pointer mr-1"></i>Hoặc click chọn điểm đón trên bản đồ
+                        </button>
+                    </div>
+
+                    <!-- DROPOFF -->
+                    <div class="space-y-1">
+                        <label class="text-xs text-slate-300 font-semibold block">🏁 Điểm đến</label>
+                        <div class="flex gap-1.5">
+                            <input id="dropoffAddressInput" placeholder="VD: Cầu Giấy, Hà Nội"
+                                   onkeydown="if(event.key==='Enter'){event.preventDefault();searchAddress('DROPOFF');}"
+                                   class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs"/>
+                            <button type="button" onclick="searchAddress('DROPOFF')" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-lg text-xs font-semibold">Tìm</button>
+                        </div>
+                        <div id="dropoffSuggestions" class="hidden space-y-1 max-h-32 overflow-y-auto bg-slate-950/90 border border-slate-800 rounded-lg p-1.5 text-[11px]"></div>
+                        <div id="dropoffSelectedInfo" class="hidden text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1"></div>
+                        <button type="button" onclick="startMapPick('DROPOFF')" class="text-[11px] text-slate-400 hover:text-white">
+                            <i class="fa-solid fa-hand-pointer mr-1"></i>Hoặc click chọn điểm đến trên bản đồ
+                        </button>
+                    </div>
+
+                    <div id="mapPickHint" class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2"></div>
+
+                    <div class="flex gap-2">
+                        <button type="button" onclick="createQuote()" class="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm">
+                            <i class="fa-solid fa-calculator mr-1"></i> Tính giá & Đặt chuyến
+                        </button>
+                        <button type="button" onclick="findNearbyDrivers()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2.5 rounded-xl text-xs font-semibold" title="Tìm tài xế gần điểm đón">
+                            <i class="fa-solid fa-radar"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- NEARBY DRIVERS BOX -->
+                <div id="nearby-box" class="hidden bg-slate-800/60 border border-slate-700 rounded-2xl p-3 space-y-2">
+                    <div class="flex justify-between items-center text-xs font-bold text-emerald-400">
+                        <span><i class="fa-solid fa-car mr-1"></i> Tài xế gần đây (Redis GEO)</span>
+                        <button onclick="document.getElementById('nearby-box').classList.add('hidden')" class="text-slate-400">✕</button>
+                    </div>
+                    <div id="nearby-list" class="flex flex-wrap gap-1.5 text-xs"></div>
+                </div>
+
+                <!-- ACTIVE TRIP & PAYMENT CARD -->
+                <div id="customer-trip-card" class="hidden bg-emerald-950/35 border border-emerald-500/40 rounded-2xl p-4 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-emerald-400 uppercase">Chi tiết chuyến</span>
+                        <div class="flex gap-1.5">
+                            <span id="ct-status" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold">PENDING_PAYMENT</span>
+                            <span id="ct-pay-status" class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold">UNPAID</span>
+                        </div>
+                    </div>
+                    <div class="text-xs space-y-1 text-slate-300">
+                        <p>Mã chuyến: <span id="ct-id" class="font-mono text-white font-bold"></span> • Loại: <span id="ct-type" class="text-emerald-300 font-semibold"></span></p>
+                        <p>Khoảng cách: <span id="ct-dist" class="text-white"></span> • Cước: <span id="ct-fare" class="text-emerald-400 font-bold"></span> (<span id="ct-surge" class="text-amber-300">x1.0</span>)</p>
+                        <p>Tài xế: <span id="ct-driver" class="text-emerald-400 font-bold">Đang tìm...</span></p>
+                        <p id="ct-reason-row" class="hidden">Lý do hủy/lỗi: <span id="ct-reason" class="text-red-400 font-semibold"></span></p>
+                        <p>Đón: <span id="ct-pickup" class="text-slate-200"></span></p>
+                        <p>Đến: <span id="ct-dropoff" class="text-slate-200"></span></p>
+                    </div>
+
+                    <!-- Lifecycle actions when driver assigned -->
+                    <div id="trip-lifecycle-actions" class="hidden space-y-1.5 pt-1 border-t border-slate-700/60">
+                        <div class="flex gap-1.5">
+                            <button onclick="transitionTripState('PICKING_UP')" class="flex-1 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 py-1.5 rounded-lg text-[11px] font-semibold">Đang đón</button>
+                            <button onclick="transitionTripState('IN_TRIP')" class="flex-1 bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/40 py-1.5 rounded-lg text-[11px] font-semibold">Đang đi</button>
+                            <button onclick="transitionTripState('COMPLETED')" class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 py-1.5 rounded-lg text-[11px] font-semibold">Hoàn thành</button>
+                        </div>
+                        <button onclick="failActiveTrip()" class="w-full bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 border border-orange-500/40 py-1.5 rounded-lg text-[11px] font-semibold">Báo lỗi đón/giao hàng (Hoàn tiền)</button>
+                    </div>
+
+                    <!-- Payment choices when PENDING_PAYMENT -->
+                    <div id="payment-actions" class="space-y-2 pt-1 border-t border-slate-700/60 hidden">
+                        <p class="text-[11px] text-amber-300 font-semibold">Chọn phương thức thanh toán (hạn 5 phút):</p>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="payWithWallet()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2 rounded-lg text-xs">Ví ảo</button>
+                            <button onclick="payWithCash()" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-2 rounded-lg text-xs">Tiền mặt</button>
+                        </div>
+                        <div class="flex gap-1.5">
+                            <select id="onlineProvider" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs">
+                                <option value="VNPAY">VNPAY</option>
+                                <option value="ZALOPAY">ZALOPAY</option>
+                                <option value="MBBANK">MBBANK</option>
+                            </select>
+                            <button onclick="initiateOnlinePayment()" class="flex-1 bg-blue-500 hover:bg-blue-400 text-white font-bold py-1.5 rounded-lg text-xs">Thanh toán Online (OTP)</button>
+                        </div>
+                        <div id="online-otp-box" class="hidden space-y-1.5 bg-slate-900/90 p-2.5 rounded-xl border border-blue-500/40">
+                            <p id="online-otp-msg" class="text-[11px] text-blue-300"></p>
+                            <div class="flex gap-1.5">
+                                <input id="onlineOtpInput" placeholder="OTP 6 số (2 phút)" maxlength="6" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono"/>
+                                <button onclick="verifyOnlinePayment()" class="bg-blue-500 hover:bg-blue-400 text-white px-3 py-1.5 rounded-lg text-xs font-bold">Xác nhận</button>
+                            </div>
+                            <button type="button" onclick="resendOnlinePaymentOtp()" class="w-full text-[11px] text-amber-300 hover:text-amber-200 underline text-left pt-0.5">Lấy lại mã xác thực</button>
+                        </div>
+                    </div>
+
+                    <div class="flex gap-2 pt-1">
+                        <button id="btn-refund-trip" onclick="refundActiveTrip()" class="hidden flex-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-semibold py-1.5 rounded-lg">Hoàn tiền Online</button>
+                        <button id="btn-cancel-trip" onclick="cancelActiveTrip()" class="flex-1 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 text-xs font-semibold py-1.5 rounded-lg">Hủy chuyến</button>
+                    </div>
+                </div>
+
+                <!-- TRIP LOOKUP & RECENT -->
+                <div class="bg-slate-800/50 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-sm font-bold text-white"><i class="fa-solid fa-clock-rotate-left mr-1 text-emerald-400"></i> Chuyến đi gần đây</h3>
+                        <div class="flex gap-1">
+                            <input id="lookupTripId" placeholder="TRIP-..." class="w-24 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono"/>
+                            <button onclick="lookupTrip()" class="bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded-lg text-[11px]">Xem</button>
+                        </div>
+                    </div>
+                    <div id="customer-trips-list" class="space-y-1.5 max-h-40 overflow-y-auto text-xs text-slate-400">Chưa có chuyến nào</div>
+                </div>
+
+                <!-- WALLET TRANSACTIONS -->
+                <div class="bg-slate-800/50 border border-slate-800 rounded-2xl p-4 space-y-2">
+                    <h3 class="text-sm font-bold text-white"><i class="fa-solid fa-receipt mr-1 text-emerald-400"></i> Lịch sử giao dịch ví</h3>
+                    <div id="wallet-tx-list" class="space-y-1.5 max-h-40 overflow-y-auto text-xs text-slate-400">Chưa có giao dịch</div>
+                </div>
+
+                <!-- DRIVER GPS SIMULATOR (FOR TESTING REALTIME WEBSOCKET) -->
+                <div class="bg-slate-800/40 border border-slate-800 rounded-2xl p-3 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-slate-300"><i class="fa-solid fa-satellite-dish text-emerald-400 mr-1"></i> Giả lập GPS Tài xế (WebSocket)</span>
+                        <input id="simDriverId" type="number" value="1" min="1" class="w-14 bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-xs text-center"/>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="startTrackingDriver()" class="flex-1 bg-slate-700 hover:bg-slate-600 text-white py-1.5 rounded-lg text-xs">Theo dõi Tài xế</button>
+                        <button onclick="toggleSimDriverWs()" id="btn-sim-driver" class="flex-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 py-1.5 rounded-lg text-xs">Bật phát GPS</button>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <main class="flex-1 relative min-w-0 overflow-hidden">
+            <div id="map"></div>
+            <div class="absolute bottom-4 left-4 z-[400] bg-slate-900/90 border border-slate-700 rounded-xl px-4 py-2 text-xs text-slate-300 flex items-center gap-4">
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span> Tài xế</span>
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-blue-500 inline-block"></span> Điểm đón</span>
+            </div>
+        </main>
+    </div>
+</div>
+
+<!-- ================= TOPUP MODAL ================= -->
+<div id="topup-modal" class="hidden fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-4">
+        <div class="flex justify-between items-center">
+            <h3 class="font-bold text-white text-lg"><i class="fa-solid fa-wallet text-emerald-400 mr-2"></i>Nạp tiền vào ví ảo</h3>
+            <button onclick="closeTopupModal()" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div class="space-y-3">
+            <div>
+                <label class="block text-xs text-slate-400 mb-1">Số tiền (VND)</label>
+                <input id="topupAmount" type="number" value="100000" min="10000" step="10000" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm"/>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 mb-1">Kênh nạp</label>
+                <select id="topupProvider" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+                    <option value="VNPAY">VNPAY</option>
+                    <option value="ZALOPAY">ZALOPAY</option>
+                    <option value="MBBANK">MBBANK</option>
+                    <option value="TECHCOMBANK">TECHCOMBANK</option>
+                    <option value="VIETCOMBANK">VIETCOMBANK</option>
+                    <option value="ACB">ACB</option>
+                </select>
+            </div>
+            <button onclick="initiateTopup()" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm">Gửi OTP nạp tiền về Gmail</button>
+
+            <div id="topup-otp-box" class="hidden space-y-2 pt-2 border-t border-slate-800">
+                <p id="topup-otp-msg" class="text-xs text-emerald-400"></p>
+                <div class="flex gap-2">
+                    <input id="topupOtpInput" placeholder="Nhập OTP 6 số" maxlength="6" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono"/>
+                    <button onclick="confirmTopup()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-4 py-2 rounded-xl text-sm">Xác nhận</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+    let authState = null; // { accessToken, userId, username, email, role }
+    let activeTrip = null;
+    let currentOnlinePaymentId = null;
+    let currentTopupId = null;
+
+    let trackingWs = null;
+    let driverSimWs = null;
+    let driverSimTimer = null;
+    let simLat = 21.0285, simLng = 105.8542;
+
+    let pickupCoords = null;
+    let dropoffCoords = null;
+    let mapPickMode = null;
+
+    const map = L.map('map', { zoomControl: true }).setView([21.0285, 105.8542], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    const driverMarkers = {};
+    let pickupMarker = null;
+    let dropoffMarker = null;
+
+    function fixMapSize() {
+        [100, 300, 600].forEach(ms => setTimeout(() => { try { map.invalidateSize(true); } catch (e) {} }, ms));
+    }
+    window.addEventListener('resize', () => { try { map.invalidateSize(true); } catch (e) {} });
+
+    function fmtMoney(n) { return Number(n || 0).toLocaleString('vi-VN') + ' đ'; }
+
+    async function apiFetch(path, options = {}) {
+        const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+        if (authState && authState.accessToken) {
+            headers['Authorization'] = 'Bearer ' + authState.accessToken;
+        }
+        const res = await fetch(path, { ...options, headers });
+        let json = null;
+        try { json = await res.json(); } catch (e) {}
+        if (res.status === 401 && !path.startsWith('/api/v1/auth/')) {
+            alert('Phiên đăng nhập hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.');
+            logout();
+            throw new Error('Unauthorized');
+        }
+        if (!res.ok || (json && json.success === false)) {
+            throw new Error((json && json.message) || ('HTTP ' + res.status));
+        }
+        return json;
+    }
+
+    // ================= AUTH =================
+    function switchAuthTab(tab) {
+        document.getElementById('login-form').classList.toggle('hidden', tab !== 'login');
+        document.getElementById('register-form').classList.toggle('hidden', tab !== 'register');
+        document.getElementById('verify-otp-panel').classList.toggle('hidden', tab !== 'verify');
+        const lb = document.getElementById('tab-login-btn'), rb = document.getElementById('tab-register-btn');
+        lb.className = 'flex-1 py-2 rounded-lg text-sm font-semibold ' + (tab === 'login' ? 'bg-emerald-500 text-white' : 'text-slate-400');
+        rb.className = 'flex-1 py-2 rounded-lg text-sm font-semibold ' + (tab === 'register' ? 'bg-emerald-500 text-white' : 'text-slate-400');
+    }
+
+    function openVerifyOnly() {
+        switchAuthTab('verify');
+        document.getElementById('verifyEmailInput').value = document.getElementById('loginEmail').value.trim();
+    }
+
+    function quickFillLogin(email, password) {
+        switchAuthTab('login');
+        document.getElementById('loginEmail').value = email;
+        document.getElementById('loginPassword').value = password;
+    }
+
+    async function handleLogin(e) {
+        e.preventDefault();
+        const errBox = document.getElementById('loginError');
+        const okBox = document.getElementById('loginSuccess');
+        errBox.classList.add('hidden'); okBox.classList.add('hidden');
+        try {
+            const res = await apiFetch('/api/v1/auth/login', {
+                method: 'POST',
+                body: JSON.stringify({
+                    email: document.getElementById('loginEmail').value.trim(),
+                    password: document.getElementById('loginPassword').value
+                })
+            });
+            enterApp(res.data);
+        } catch (err) {
+            errBox.textContent = err.message;
+            errBox.classList.remove('hidden');
+        }
+    }
+
+    async function handleRegister(e) {
+        e.preventDefault();
+        const errBox = document.getElementById('registerError');
+        errBox.classList.add('hidden');
+        const role = document.querySelector('input[name="regRole"]:checked').value;
+        const email = document.getElementById('regEmail').value.trim();
+        try {
+            const res = await apiFetch('/api/v1/auth/register', {
+                method: 'POST',
+                body: JSON.stringify({
+                    fullName: document.getElementById('regFullName').value.trim(),
+                    phone: document.getElementById('regPhone').value.trim(),
+                    email,
+                    password: document.getElementById('regPassword').value,
+                    confirmPassword: document.getElementById('regConfirmPassword').value,
+                    role
+                })
+            });
+            switchAuthTab('verify');
+            document.getElementById('verifyEmailInput').value = email;
+            const info = document.getElementById('verifyInfo');
+            info.textContent = res.message;
+            info.classList.remove('hidden');
+        } catch (err) {
+            errBox.textContent = err.message;
+            errBox.classList.remove('hidden');
+        }
+    }
+
+    async function handleVerifyOtp() {
+        const errBox = document.getElementById('verifyError');
+        const infoBox = document.getElementById('verifyInfo');
+        errBox.classList.add('hidden'); infoBox.classList.add('hidden');
+        const email = document.getElementById('verifyEmailInput').value.trim();
+        const code = document.getElementById('verifyCodeInput').value.trim();
+        try {
+            const res = await apiFetch('/api/v1/auth/verify-email', {
+                method: 'POST',
+                body: JSON.stringify({ email, code })
+            });
+            switchAuthTab('login');
+            document.getElementById('loginEmail').value = email;
+            const ok = document.getElementById('loginSuccess');
+            ok.textContent = res.message;
+            ok.classList.remove('hidden');
+        } catch (err) {
+            errBox.textContent = err.message;
+            errBox.classList.remove('hidden');
+        }
+    }
+
+    async function handleResendOtp() {
+        const errBox = document.getElementById('verifyError');
+        const infoBox = document.getElementById('verifyInfo');
+        errBox.classList.add('hidden'); infoBox.classList.add('hidden');
+        try {
+            const res = await apiFetch('/api/v1/auth/resend-otp', {
+                method: 'POST',
+                body: JSON.stringify({ email: document.getElementById('verifyEmailInput').value.trim() })
+            });
+            infoBox.textContent = res.message;
+            infoBox.classList.remove('hidden');
+        } catch (err) {
+            errBox.textContent = err.message;
+            errBox.classList.remove('hidden');
+        }
+    }
+
+    function enterApp(data) {
+        authState = data;
+        localStorage.setItem('ride_auth', JSON.stringify(data));
+        document.getElementById('auth-screen').classList.add('hidden');
+        document.getElementById('app-screen').classList.remove('hidden');
+        document.getElementById('user-name').textContent = data.email || data.username;
+        document.getElementById('user-avatar').textContent = (data.username || 'U').charAt(0).toUpperCase();
+        document.getElementById('user-role-badge').textContent = data.role;
+        fixMapSize();
+        refreshWallet();
+        renderRecentTrips();
+    }
+
+    function logout() {
+        localStorage.removeItem('ride_auth');
+        authState = null; activeTrip = null;
+        if (trackingWs) { try { trackingWs.close(); } catch(e){} trackingWs = null; }
+        if (driverSimWs) { try { driverSimWs.close(); } catch(e){} driverSimWs = null; }
+        if (driverSimTimer) { clearInterval(driverSimTimer); driverSimTimer = null; }
+        document.getElementById('app-screen').classList.add('hidden');
+        document.getElementById('auth-screen').classList.remove('hidden');
+    }
+
+    // ================= WALLET & TOPUP =================
+    async function refreshWallet() {
+        if (!authState) return;
+        try {
+            const res = await apiFetch(`/api/v1/wallets/customer/${authState.userId}`);
+            const d = res.data;
+            document.getElementById('header-wallet').textContent = fmtMoney(d.balance);
+            const listEl = document.getElementById('wallet-tx-list');
+            if (!d.transactions || d.transactions.length === 0) {
+                listEl.innerHTML = '<span class="text-slate-500">Chưa có giao dịch</span>';
+            } else {
+                listEl.innerHTML = d.transactions.slice(0, 10).map(t => `
+                    <div class="flex justify-between items-center bg-slate-900/70 px-2.5 py-1.5 rounded-lg">
+                        <div>
+                            <div class="text-slate-200 font-mono text-[11px]">${t.type}</div>
+                            <div class="text-[10px] text-slate-400 truncate max-w-[230px]">${t.description || ''}</div>
+                        </div>
+                        <span class="${t.amount >= 0 ? 'text-emerald-400' : 'text-red-400'} font-bold">${t.amount >= 0 ? '+' : ''}${fmtMoney(t.amount)}</span>
+                    </div>`).join('');
+            }
+        } catch (e) {}
+    }
+
+    function openTopupModal() {
+        document.getElementById('topup-otp-box').classList.add('hidden');
+        document.getElementById('topup-modal').classList.remove('hidden');
+    }
+    function closeTopupModal() { document.getElementById('topup-modal').classList.add('hidden'); }
+
+    async function initiateTopup() {
+        try {
+            const res = await apiFetch('/api/v1/wallets/topup/initiate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    customerId: authState.userId,
+                    amount: Number(document.getElementById('topupAmount').value),
+                    provider: document.getElementById('topupProvider').value
+                })
+            });
+            currentTopupId = res.data.topupId;
+            document.getElementById('topup-otp-msg').textContent = res.data.message;
+            document.getElementById('topup-otp-box').classList.remove('hidden');
+        } catch (err) { alert(err.message); }
+    }
+
+    async function confirmTopup() {
+        try {
+            const res = await apiFetch('/api/v1/wallets/topup/confirm', {
+                method: 'POST',
+                body: JSON.stringify({
+                    topupId: currentTopupId,
+                    otp: document.getElementById('topupOtpInput').value.trim()
+                })
+            });
+            alert(`Nạp thành công ${fmtMoney(res.data.amountAdded)}! Số dư mới: ${fmtMoney(res.data.newBalance)}`);
+            closeTopupModal();
+            refreshWallet();
+        } catch (err) { alert(err.message); }
+    }
+
+    // ================= GEOCODING (NOMINATIM) & MAP =================
+    async function searchAddress(mode) {
+        const inputId = mode === 'PICKUP' ? 'pickupAddressInput' : 'dropoffAddressInput';
+        const sugId = mode === 'PICKUP' ? 'pickupSuggestions' : 'dropoffSuggestions';
+        const q = document.getElementById(inputId).value.trim();
+        const box = document.getElementById(sugId);
+        if (q.length < 2) { alert('Vui lòng nhập ít nhất 2 ký tự'); return; }
+        box.innerHTML = '<div class="text-slate-400 p-1">Đang tìm địa chỉ...</div>';
+        box.classList.remove('hidden');
+        try {
+            const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=vn&q=${encodeURIComponent(q)}`);
+            const data = await res.json();
+            if (!Array.isArray(data) || data.length === 0) {
+                box.innerHTML = '<div class="text-red-400 p-1">Không tìm thấy địa chỉ. Bạn có thể click trực tiếp lên bản đồ.</div>';
+                return;
+            }
+            window._geoCache = window._geoCache || {};
+            box.innerHTML = data.map((item, idx) => {
+                const key = mode + '_' + idx;
+                window._geoCache[key] = { lat: Number(item.lat), lng: Number(item.lon), displayName: item.display_name };
+                return `<button type="button" onclick="selectPlaceFromCache('${mode}','${key}')"
+                        class="w-full text-left hover:bg-slate-800 rounded px-2 py-1.5 text-slate-200 border-b border-slate-800/60 last:border-0">
+                    <i class="fa-solid fa-location-dot text-emerald-400 mr-1"></i>${item.display_name}
+                </button>`;
+            }).join('');
+        } catch (err) {
+            box.innerHTML = '<div class="text-red-400 p-1">Lỗi tìm địa chỉ. Hãy click chọn trên bản đồ.</div>';
+        }
+    }
+
+    function selectPlaceFromCache(mode, key) {
+        const item = (window._geoCache || {})[key];
+        if (item) selectPlace(mode, item);
+    }
+
+    function selectPlace(mode, place) {
+        const lat = Number(place.lat), lng = Number(place.lng);
+        const addr = place.displayName || `(${lat}, ${lng})`;
+        if (mode === 'PICKUP') {
+            pickupCoords = { lat, lng, address: addr };
+            document.getElementById('pickupAddressInput').value = addr;
+            document.getElementById('pickupSuggestions').classList.add('hidden');
+            const info = document.getElementById('pickupSelectedInfo');
+            info.innerHTML = `<i class="fa-solid fa-check-circle mr-1"></i>Điểm đón (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+            info.classList.remove('hidden');
+            if (pickupMarker) map.removeLayer(pickupMarker);
+            pickupMarker = L.marker([lat, lng], {
+                icon: L.divIcon({className: '', html: '<div class="pulse-dot"></div>', iconSize: [16,16]})
+            }).addTo(map).bindTooltip('Điểm đón: ' + addr);
+            map.setView([lat, lng], 15);
+        } else {
+            dropoffCoords = { lat, lng, address: addr };
+            document.getElementById('dropoffAddressInput').value = addr;
+            document.getElementById('dropoffSuggestions').classList.add('hidden');
+            const info = document.getElementById('dropoffSelectedInfo');
+            info.innerHTML = `<i class="fa-solid fa-check-circle mr-1"></i>Điểm đến (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+            info.classList.remove('hidden');
+            if (dropoffMarker) map.removeLayer(dropoffMarker);
+            dropoffMarker = L.marker([lat, lng], {
+                icon: L.divIcon({className: 'driver-marker', html: '<i class="fa-solid fa-flag-checkered"></i>', iconSize: [28,28]})
+            }).addTo(map).bindTooltip('Điểm đến: ' + addr);
+            map.setView([lat, lng], 15);
+        }
+        if (pickupCoords && dropoffCoords) {
+            map.fitBounds([[pickupCoords.lat, pickupCoords.lng], [dropoffCoords.lat, dropoffCoords.lng]], {padding: [50,50]});
+        }
+    }
+
+    function startMapPick(mode) {
+        mapPickMode = mode;
+        document.getElementById('map').classList.add('map-pick-active');
+        const hint = document.getElementById('mapPickHint');
+        hint.textContent = mode === 'PICKUP' ? 'Click vào bản đồ để chọn điểm đón...' : 'Click vào bản đồ để chọn điểm đến...';
+        hint.classList.remove('hidden');
+    }
+
+    map.on('click', async (e) => {
+        if (!mapPickMode) return;
+        const lat = Number(e.latlng.lat.toFixed(6));
+        const lng = Number(e.latlng.lng.toFixed(6));
+        const mode = mapPickMode;
+        mapPickMode = null;
+        document.getElementById('map').classList.remove('map-pick-active');
+        document.getElementById('mapPickHint').classList.add('hidden');
+        selectPlace(mode, { lat, lng, displayName: `Tọa độ (${lat}, ${lng})` });
+    });
+
+    function useMyCurrentLocation() {
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => selectPlace('PICKUP', { lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)), displayName: 'Vị trí hiện tại của bạn' }),
+                () => {
+                    const c = map.getCenter();
+                    selectPlace('PICKUP', { lat: Number(c.lat.toFixed(6)), lng: Number(c.lng.toFixed(6)), displayName: 'Tâm bản đồ hiện tại' });
+                }
+            );
+        }
+    }
+
+    // ================= TRIPS & PAYMENTS =================
+    async function createQuote() {
+        if (!pickupCoords || !dropoffCoords) {
+            alert('Vui lòng chọn Điểm đón và Điểm đến (tìm địa chỉ hoặc click lên bản đồ).');
+            return;
+        }
+        try {
+            const res = await apiFetch('/api/v1/trips/quote', {
+                method: 'POST',
+                body: JSON.stringify({
+                    customerId: authState.userId,
+                    tripType: document.getElementById('tripTypeSelect').value,
+                    pickupAddress: pickupCoords.address,
+                    pickupLat: pickupCoords.lat,
+                    pickupLng: pickupCoords.lng,
+                    dropoffAddress: dropoffCoords.address,
+                    dropoffLat: dropoffCoords.lat,
+                    dropoffLng: dropoffCoords.lng
+                })
+            });
+            saveRecentTripId(res.data.tripId);
+            await loadTripDetail(res.data.tripId);
+        } catch (err) { alert(err.message); }
+    }
+
+    async function loadTripDetail(tripId) {
+        const res = await apiFetch(`/api/v1/trips/${tripId}`);
+        activeTrip = res.data;
+        renderTripCard(activeTrip);
+        renderRecentTrips();
+    }
+
+    async function lookupTrip() {
+        const id = document.getElementById('lookupTripId').value.trim();
+        if (!id) return;
+        try {
+            saveRecentTripId(id);
+            await loadTripDetail(id);
+        } catch (err) { alert(err.message); }
+    }
+
+    function renderTripCard(trip) {
+        const card = document.getElementById('customer-trip-card');
+        if (!trip) { card.classList.add('hidden'); return; }
+        card.classList.remove('hidden');
+        document.getElementById('ct-id').textContent = trip.id;
+        document.getElementById('ct-type').textContent = trip.tripType;
+        document.getElementById('ct-status').textContent = trip.status;
+        document.getElementById('ct-pay-status').textContent = trip.paymentStatus;
+        document.getElementById('ct-dist').textContent = (trip.distanceKm ? trip.distanceKm.toFixed(2) : '0') + ' km';
+        document.getElementById('ct-fare').textContent = fmtMoney(trip.estimatedFare);
+        document.getElementById('ct-surge').textContent = 'x' + (trip.surgeMultiplier || 1.0);
+        document.getElementById('ct-driver').textContent = trip.driverId ? ('Tài xế #' + trip.driverId) : 'Đang tìm tài xế...';
+        const reasonRow = document.getElementById('ct-reason-row');
+        if (trip.cancelReason) {
+            document.getElementById('ct-reason').textContent = trip.cancelReason;
+            reasonRow.classList.remove('hidden');
+        } else {
+            reasonRow.classList.add('hidden');
+        }
+        document.getElementById('ct-pickup').textContent = trip.pickupAddress || `(${trip.pickupLat}, ${trip.pickupLng})`;
+        document.getElementById('ct-dropoff').textContent = trip.dropoffAddress || `(${trip.dropoffLat}, ${trip.dropoffLng})`;
+
+        const isPendingPay = trip.status === 'PENDING_PAYMENT';
+        document.getElementById('payment-actions').classList.toggle('hidden', !isPendingPay);
+        if (!isPendingPay || trip.paymentStatus !== 'PENDING_OTP') {
+            document.getElementById('online-otp-box').classList.add('hidden');
+        }
+
+        const canLifecycle = ['ACCEPTED', 'PICKING_UP', 'IN_TRIP'].includes(trip.status);
+        document.getElementById('trip-lifecycle-actions').classList.toggle('hidden', !canLifecycle);
+
+        if (trip.driverId) {
+            document.getElementById('simDriverId').value = trip.driverId;
+            if (!trackingWs) startTrackingDriver();
+        }
+
+        const canRefund = trip.paymentStatus === 'PAID' && trip.paymentMethod === 'ONLINE';
+        document.getElementById('btn-refund-trip').classList.toggle('hidden', !canRefund);
+        document.getElementById('btn-cancel-trip').classList.toggle('hidden', trip.status === 'CANCELLED' || trip.status === 'COMPLETED');
+    }
+
+    async function payWithWallet() {
+        if (!activeTrip) return;
+        try {
+            const res = await apiFetch('/api/v1/payments/wallet', {
+                method: 'POST',
+                body: JSON.stringify({ tripId: activeTrip.id })
+            });
+            alert(res.message);
+            await loadTripDetail(activeTrip.id);
+            refreshWallet();
+        } catch (err) { alert(err.message); }
+    }
+
+    async function payWithCash() {
+        if (!activeTrip) return;
+        try {
+            const res = await apiFetch('/api/v1/payments/cash', {
+                method: 'POST',
+                body: JSON.stringify({ tripId: activeTrip.id })
+            });
+            alert(res.message);
+            await loadTripDetail(activeTrip.id);
+        } catch (err) { alert(err.message); }
+    }
+
+    async function initiateOnlinePayment() {
+        if (!activeTrip) return;
+        try {
+            const res = await apiFetch('/api/v1/payments/online/initiate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    tripId: activeTrip.id,
+                    provider: document.getElementById('onlineProvider').value
+                })
+            });
+            currentOnlinePaymentId = res.data.paymentId;
+            document.getElementById('online-otp-msg').textContent = res.data.message;
+            document.getElementById('online-otp-box').classList.remove('hidden');
+        } catch (err) { alert(err.message); }
+    }
+
+    async function resendOnlinePaymentOtp() {
+        if (!currentOnlinePaymentId) return;
+        try {
+            const res = await apiFetch('/api/v1/payments/online/resend-otp', {
+                method: 'POST',
+                body: JSON.stringify({ paymentId: currentOnlinePaymentId })
+            });
+            document.getElementById('online-otp-msg').textContent = res.data.message;
+            document.getElementById('onlineOtpInput').value = '';
+            alert(res.message);
+        } catch (err) { alert(err.message); }
+    }
+
+    async function failActiveTrip() {
+        if (!activeTrip) return;
+        const reason = activeTrip.tripType === 'DELIVERY' ? 'DELIVERY_FAILED' : 'PICKUP_FAILED';
+        try {
+            const res = await apiFetch(`/api/v1/trips/${activeTrip.id}/fail?reason=${reason}`, { method: 'POST' });
+            const d = res.data;
+            alert(d.refunded
+                ? `Đã báo lỗi (${d.reason}) và hoàn lại ${fmtMoney(d.refundAmount)} vào ví!`
+                : `Đã báo lỗi (${d.reason}).`);
+            await loadTripDetail(activeTrip.id);
+            refreshWallet();
+        } catch (err) { alert(err.message); }
+    }
+
+    async function verifyOnlinePayment() {
+        try {
+            const res = await apiFetch('/api/v1/payments/online/verify', {
+                method: 'POST',
+                body: JSON.stringify({
+                    paymentId: currentOnlinePaymentId,
+                    otp: document.getElementById('onlineOtpInput').value.trim()
+                })
+            });
+            alert(res.message);
+            await loadTripDetail(activeTrip.id);
+            refreshWallet();
+        } catch (err) { alert(err.message); }
+    }
+
+    async function refundActiveTrip() {
+        if (!activeTrip) return;
+        try {
+            const res = await apiFetch('/api/v1/payments/refund', {
+                method: 'POST',
+                body: JSON.stringify({ tripId: activeTrip.id, reason: 'USER_CANCELLED' })
+            });
+            alert(`Hoàn tiền thành công ${fmtMoney(res.data.amount)} về ví!`);
+            await loadTripDetail(activeTrip.id);
+            refreshWallet();
+        } catch (err) { alert(err.message); }
+    }
+
+    async function cancelActiveTrip() {
+        if (!activeTrip) return;
+        try {
+            await apiFetch(`/api/v1/trips/${activeTrip.id}/cancel?reason=USER_CANCELLED`, { method: 'POST' });
+            await loadTripDetail(activeTrip.id);
+        } catch (err) { alert(err.message); }
+    }
+
+    function getRecentTripIds() {
+        try { return JSON.parse(localStorage.getItem('ride_recent_trips_' + authState.userId) || '[]'); } catch (e) { return []; }
+    }
+    function saveRecentTripId(id) {
+        const list = [id, ...getRecentTripIds().filter(x => x !== id)].slice(0, 10);
+        localStorage.setItem('ride_recent_trips_' + authState.userId, JSON.stringify(list));
+    }
+    async function transitionTripState(state) {
+        if (!activeTrip) return;
+        try {
+            await apiFetch(`/api/v1/trips/${activeTrip.id}/state?state=${state}`, { method: 'POST' });
+            await loadTripDetail(activeTrip.id);
+            refreshWallet();
+        } catch (err) { alert(err.message); }
+    }
+
+    async function renderRecentTrips() {
+        if (!authState) return;
+        const el = document.getElementById('customer-trips-list');
+        try {
+            const res = await apiFetch(`/api/v1/trips/customer/${authState.userId}`);
+            const trips = res.data || [];
+            if (trips.length === 0) { el.innerHTML = 'Chưa có chuyến nào'; return; }
+            el.innerHTML = trips.slice(0, 10).map(t => `
+                <button onclick="loadTripDetail('${t.id}')" class="w-full text-left bg-slate-900/70 hover:bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 flex justify-between items-center">
+                    <div>
+                        <span class="font-mono text-white text-[11px] font-bold">${t.id}</span>
+                        <span class="text-[10px] text-slate-400 ml-1">${fmtMoney(t.estimatedFare)}</span>
+                    </div>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-emerald-400 font-bold">${t.status}</span>
+                </button>`).join('');
+        } catch (e) {
+            el.innerHTML = 'Chưa có chuyến nào';
+        }
+    }
+
+    // ================= LOCATION & WEBSOCKET =================
+    async function findNearbyDrivers() {
+        const lat = pickupCoords ? pickupCoords.lat : map.getCenter().lat;
+        const lng = pickupCoords ? pickupCoords.lng : map.getCenter().lng;
+        try {
+            const res = await apiFetch(`/api/v1/location/nearby?lat=${lat}&lng=${lng}&radiusKm=5`);
+            const box = document.getElementById('nearby-box');
+            const list = document.getElementById('nearby-list');
+            box.classList.remove('hidden');
+            if (!res.data || res.data.length === 0) {
+                list.innerHTML = '<span class="text-slate-400">Không có tài xế nào trong bán kính 5km. Hãy bấm "Bật phát GPS" bên dưới để giả lập tài xế #1.</span>';
+            } else {
+                list.innerHTML = res.data.map(id => `
+                    <button onclick="document.getElementById('simDriverId').value=${id};startTrackingDriver();"
+                            class="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-2.5 py-1 rounded-lg">
+                        🚕 Tài xế #${id} (Theo dõi)
+                    </button>`).join('');
+            }
+        } catch (err) { alert(err.message); }
+    }
+
+    function startTrackingDriver() {
+        const driverId = document.getElementById('simDriverId').value || 1;
+        if (trackingWs) try { trackingWs.close(); } catch (e) {}
+        const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+        trackingWs = new WebSocket(`${proto}${location.host}/ws/tracking?driverId=${driverId}`);
+        trackingWs.onopen = () => document.getElementById('ws-status').textContent = `Tracking Driver #${driverId}`;
+        trackingWs.onmessage = (ev) => {
+            try {
+                const d = JSON.parse(ev.data);
+                if (d.type === 'DRIVER_LOCATION') updateDriverMarker(d.driverId, d.lat, d.lng);
+            } catch (e) {}
+        };
+    }
+
+    function toggleSimDriverWs() {
+        const btn = document.getElementById('btn-sim-driver');
+        if (driverSimWs) {
+            clearInterval(driverSimTimer); driverSimTimer = null;
+            driverSimWs.close(); driverSimWs = null;
+            btn.textContent = 'Bật phát GPS';
+            return;
+        }
+        const driverId = document.getElementById('simDriverId').value || 1;
+        const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+        driverSimWs = new WebSocket(`${proto}${location.host}/ws/driver?driverId=${driverId}`);
+        driverSimWs.onmessage = (ev) => {
+            try {
+                const msg = JSON.parse(ev.data);
+                if (msg.type === 'RIDE_OFFER' && msg.tripId) {
+                    driverSimWs.send(JSON.stringify({ type: 'ACCEPT_TRIP', tripId: msg.tripId }));
+                    if (activeTrip && activeTrip.id === msg.tripId) {
+                        setTimeout(() => loadTripDetail(msg.tripId), 400);
+                    }
+                }
+            } catch (e) {}
+        };
+        driverSimWs.onopen = () => {
+            btn.textContent = 'Tắt phát GPS';
+            const sendLoc = () => {
+                simLat += (Math.random() - 0.5) * 0.0005;
+                simLng += (Math.random() - 0.5) * 0.0005;
+                driverSimWs.send(JSON.stringify({ lat: Number(simLat.toFixed(6)), lng: Number(simLng.toFixed(6)), status: 'ONLINE' }));
+                updateDriverMarker(driverId, simLat, simLng);
+            };
+            sendLoc();
+            driverSimTimer = setInterval(sendLoc, 3000);
+        };
+    }
+
+    function updateDriverMarker(driverId, lat, lng) {
+        const key = 'd_' + driverId;
+        if (!driverMarkers[key]) {
+            driverMarkers[key] = L.marker([lat, lng], {
+                icon: L.divIcon({className: 'driver-marker', html: '<i class="fa-solid fa-car"></i>', iconSize: [28,28]})
+            }).addTo(map).bindTooltip('Tài xế #' + driverId);
+        } else {
+            driverMarkers[key].setLatLng([lat, lng]);
+        }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+        const saved = localStorage.getItem('ride_auth');
+        if (saved) {
+            try { enterApp(JSON.parse(saved)); } catch (e) { localStorage.removeItem('ride_auth'); }
+        }
+    });
+</script>
+</body>
+</html>

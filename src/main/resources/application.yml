@@ -1,0 +1,197 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: RideHailingLogistics
+
+  # Đọc file .env ở thư mục gốc dự án khi chạy trên Windows host (mvnw spring-boot:run)
+  config:
+    import: optional:file:.env[.properties]
+
+  # ---------- Database (PostgreSQL) ----------
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ride_hailing_system
+    username: postgres
+    password: ${POSTGRES_PASSWORD:dat03122005}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      idle-timeout: 300000
+      max-lifetime: 600000
+      connection-timeout: 30000
+      validation-timeout: 5000
+      leak-detection-threshold: 60000
+      auto-commit: true
+
+  # ---------- JPA / Hibernate ----------
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: false
+        jdbc:
+          time_zone: Asia/Ho_Chi_Minh
+    open-in-view: false
+
+  # ---------- Redis ----------
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 2s
+      repositories:
+        enabled: false
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+          max-wait: 2s
+
+  # ---------- Gmail SMTP ----------
+  mail:
+    host: smtp.gmail.com
+    port: 587
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_APP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+
+  # ---------- Google OAuth2 ----------
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_CLIENT_ID:xxx.apps.googleusercontent.com}
+            client-secret: ${GOOGLE_CLIENT_SECRET:GOCSPX-xxx}
+            scope:
+              - email
+              - profile
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+
+  # ---------- Virtual Threads (Java 17 -> false) ----------
+  threads:
+    virtual:
+      enabled: false
+
+  # ---------- Jackson (chỉ giữ cấu hình an toàn cho Jackson 3 của Spring Boot 4) ----------
+  jackson:
+    time-zone: Asia/Ho_Chi_Minh
+
+  # ---------- Multipart ----------
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 20MB
+
+# ============================================================================
+# CẤU HÌNH NGHIỆP VỤ
+# ============================================================================
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-me-in-production-please-use-64-bytes-secret-key}
+    expiration-ms: 86400000
+    refresh-expiration-ms: 604800000
+    issuer: RideHailingLogistics
+    header: Authorization
+    prefix: "Bearer "
+
+  otp:
+    length: 6
+    expiration-minutes: 10
+    payment-expiration-minutes: 2
+    max-attempts: 5
+
+  payment:
+    timeout-minutes: 5
+    commission-rate: 0.20
+    providers:
+      - VNPAY
+      - ZALOPAY
+      - MBBANK
+    mock-gateway:
+      success-rate: 0.95
+      delay-ms: 300
+    vnpay:
+      tmn-code: ${VNPAY_TMN_CODE:}
+      hash-secret: ${VNPAY_HASH_SECRET:}
+      pay-url: ${VNPAY_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+      return-url: ${VNPAY_RETURN_URL:http://localhost:8080/api/v1/payments/vnpay-return}
+
+  pricing:
+    base-fare: 12000
+    per-km: 4000
+    per-minute: 300
+    min-fare: 15000
+    surge-max: 2.0
+    haversine-multiplier: 1.3
+
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,http://localhost:8080}
+    allowed-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+    allowed-headers: "*"
+    allow-credentials: true
+
+  internal:
+    key: ${INTERNAL_KEY:dev-internal-key}
+
+  events:
+    broker: redis
+    channels:
+      user-registered:        "events:users.registered"
+      trip-offered:           "events:trips.offered"
+      trip-completed:         "events:trips.completed"
+      trip-cancelled:         "events:trips.cancelled"
+      trip-no-driver:         "events:trips.no_driver"
+      payment-completed:      "events:payment.completed"
+      payment-failed:         "events:payment.failed"
+      payment-cash-confirmed: "events:payment.cash.confirmed"
+    outbox:
+      poll-interval-ms: 5000
+      batch-size: 100
+      max-retry: 3
+
+# ============================================================================
+# ACTUATOR
+# ============================================================================
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+# ============================================================================
+# LOGGING
+# ============================================================================
+logging:
+  level:
+    root: INFO
+    com.ridehailing: DEBUG
+    org.hibernate.SQL: INFO
+    org.springframework.web: INFO
+    org.springframework.mail: DEBUG
+    org.springframework.data.redis: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} %-5level [%thread] %logger{36} - %msg%n"

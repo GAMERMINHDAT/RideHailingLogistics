@@ -1,0 +1,13 @@
+server:
+  port: 8080
+  forward-headers-strategy: framework
+
+spring:
+  datasource:
+    url: jdbc:postgresql://ride-postgres:5432/ride_hailing_system
+    username: postgres
+    password: dat03122005
+  data:
+    redis:
+      host: ride-redis
+      port: 6379
